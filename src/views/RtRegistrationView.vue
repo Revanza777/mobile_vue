@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { demoState } from '../data/demoData'
+import { rtApi } from '../api/client'
+import { rtSession } from '../auth/session'
 
 const filters = [
   { label: 'Semua', value: 'Semua' },
@@ -10,12 +11,14 @@ const filters = [
   { label: 'Ditolak', value: 'Ditolak' },
 ]
 const filter = ref('Menunggu Konfirmasi')
-const selectedId = ref(demoState.residentRegistrations.find((item) => item.status === 'Menunggu Konfirmasi')?.id || '')
+const selectedId = ref('')
 const rejectionReason = ref('')
 const feedback = ref('')
 const isLoading = ref(true)
+const isLoadingDetail = ref(false)
 const loadError = ref('')
 const registrations = ref(null)
+const photoUrl = ref('')
 
 const visibleRegistrations = computed(() => {
   const items = registrations.value || []
@@ -26,30 +29,73 @@ const visibleRegistrations = computed(() => {
 const selectedRegistration = computed(() => registrations.value?.find((item) => item.id === selectedId.value))
 const selectedIsVisible = computed(() => visibleRegistrations.value.some((item) => item.id === selectedId.value))
 
-onMounted(() => {
-  const source = demoState.residentRegistrations
-  if (Array.isArray(source)) {
-    registrations.value = source
-  } else {
-    loadError.value = 'Data antrean contoh tidak dapat dibaca. Coba muat ulang aplikasi.'
+function formatDate(value) {
+  const date = new Date(value.replace(' ', 'T') + 'Z')
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(date)
+}
+
+function normalizeRegistration(item) {
+  const profile = item.profile || {}
+  return {
+    ...item,
+    name: profile.full_name || 'Data identitas belum tersedia',
+    familyNumber: profile.family_number || 'Belum tersedia',
+    address: profile.address || 'Belum tersedia',
+    date: formatDate(item.submitted_at),
+    status: item.status === 'approved' ? 'Disetujui' : item.status === 'rejected' ? 'Ditolak' : 'Menunggu Konfirmasi',
+    reviewNote: item.review_note || '',
+    profile,
   }
-  isLoading.value = false
+}
+
+onMounted(async () => {
+  try {
+    const data = await rtApi.registrations(rtSession.value.access_token)
+    registrations.value = data.map(normalizeRegistration)
+    const first = visibleRegistrations.value[0]
+    if (first) await selectRegistration(first)
+  } catch (error) {
+    loadError.value = error.message
+  } finally {
+    isLoading.value = false
+  }
+})
+
+onBeforeUnmount(() => {
+  if (photoUrl.value) URL.revokeObjectURL(photoUrl.value)
 })
 
 function changeFilter(value) {
   filter.value = value
-  selectedId.value = visibleRegistrations.value[0]?.id || ''
+  const first = visibleRegistrations.value[0]
+  selectedId.value = ''
   rejectionReason.value = ''
   feedback.value = ''
+  if (first) selectRegistration(first)
 }
 
-function selectRegistration(registration) {
+async function selectRegistration(registration) {
   selectedId.value = registration.id
   rejectionReason.value = ''
   feedback.value = ''
+  isLoadingDetail.value = true
+  if (photoUrl.value) URL.revokeObjectURL(photoUrl.value)
+  photoUrl.value = ''
+  try {
+    const [detail, photo] = await Promise.all([
+      rtApi.registration(rtSession.value.access_token, registration.id),
+      rtApi.registrationPhoto(rtSession.value.access_token, registration.id),
+    ])
+    Object.assign(registration, normalizeRegistration(detail))
+    photoUrl.value = photo
+  } catch (error) {
+    feedback.value = error.message
+  } finally {
+    isLoadingDetail.value = false
+  }
 }
 
-function decide(status) {
+async function decide(status) {
   if (!selectedRegistration.value || !selectedIsVisible.value) return
 
   if (status === 'Ditolak' && !rejectionReason.value.trim()) {
@@ -58,11 +104,20 @@ function decide(status) {
   }
 
   const registration = selectedRegistration.value
-  registration.status = status
-  registration.reviewNote = status === 'Ditolak' ? rejectionReason.value.trim() : ''
-  feedback.value = `Status pendaftaran contoh diubah menjadi ${status.toLowerCase()} pada sesi ini.`
-  rejectionReason.value = ''
-  filter.value = 'Semua'
+  try {
+    const result = await rtApi.decideRegistration(
+      rtSession.value.access_token,
+      registration.id,
+      status === 'Disetujui' ? 'approved' : 'rejected',
+      status === 'Ditolak' ? rejectionReason.value.trim() : '',
+    )
+    Object.assign(registration, normalizeRegistration(result))
+    feedback.value = `Pendaftaran berhasil ${status.toLowerCase()}.`
+    rejectionReason.value = ''
+    filter.value = 'Semua'
+  } catch (error) {
+    feedback.value = error.message
+  }
 }
 </script>
 
@@ -96,7 +151,7 @@ function decide(status) {
       </button>
     </div>
 
-    <p v-if="isLoading" class="empty-state" role="status">Menyiapkan data antrean contoh...</p>
+    <p v-if="isLoading" class="empty-state" role="status">Memuat pendaftaran dari API...</p>
     <p v-else-if="loadError" class="empty-state" role="alert">{{ loadError }}</p>
     <template v-else>
       <button
@@ -122,13 +177,13 @@ function decide(status) {
       </button>
 
       <p v-if="!visibleRegistrations.length" class="empty-state">
-        Tidak ada pendaftaran contoh dengan status ini. Pendaftaran dari aplikasi warga belum terhubung.
+        Tidak ada pendaftaran dengan status ini.
       </p>
 
       <section v-if="selectedRegistration && selectedIsVisible" class="card content-card registration-detail">
         <div class="section-heading">
           <h2>Detail Pendaftar</h2>
-          <span class="status-pill status-amber">Data contoh</span>
+          <span class="status-pill status-amber">{{ selectedRegistration.status }}</span>
         </div>
         <div class="person-summary">
           <span class="avatar-initial">{{ selectedRegistration.name.slice(0, 1) }}</span>
@@ -142,8 +197,25 @@ function decide(status) {
         <div class="detail-pair"><span>Nomor KK</span><strong>{{ selectedRegistration.familyNumber }}</strong></div>
         <div class="detail-pair"><span>Nomor HP</span><strong>{{ selectedRegistration.phone }}</strong></div>
         <div class="detail-pair"><span>Alamat</span><strong>{{ selectedRegistration.address }}</strong></div>
+        <div v-if="selectedRegistration.profile.birth_place || selectedRegistration.profile.birth_date" class="detail-pair">
+          <span>Tempat, tanggal lahir</span>
+          <strong>{{ [selectedRegistration.profile.birth_place, selectedRegistration.profile.birth_date].filter(Boolean).join(', ') }}</strong>
+        </div>
+        <div v-if="selectedRegistration.profile.gender" class="detail-pair"><span>Jenis kelamin</span><strong>{{ selectedRegistration.profile.gender }}</strong></div>
+        <div v-if="selectedRegistration.profile.religion" class="detail-pair"><span>Agama</span><strong>{{ selectedRegistration.profile.religion }}</strong></div>
+        <div v-if="selectedRegistration.profile.marital_status" class="detail-pair"><span>Status perkawinan</span><strong>{{ selectedRegistration.profile.marital_status }}</strong></div>
+        <div v-if="selectedRegistration.profile.occupation" class="detail-pair"><span>Pekerjaan</span><strong>{{ selectedRegistration.profile.occupation }}</strong></div>
+        <div v-if="selectedRegistration.profile.education" class="detail-pair"><span>Pendidikan</span><strong>{{ selectedRegistration.profile.education }}</strong></div>
+        <div v-if="selectedRegistration.profile.education_title" class="detail-pair"><span>Gelar pendidikan</span><strong>{{ selectedRegistration.profile.education_title }}</strong></div>
         <div v-if="selectedRegistration.reviewNote" class="detail-pair">
           <span>Alasan penolakan</span><strong>{{ selectedRegistration.reviewNote }}</strong>
+        </div>
+
+        <div class="registration-photo">
+          <h3>Bukti foto pendaftaran</h3>
+          <p v-if="isLoadingDetail" class="muted-copy">Memuat foto pendaftaran...</p>
+          <img v-else-if="photoUrl" :src="photoUrl" alt="Foto bukti pendaftaran warga" />
+          <p v-else class="local-result" role="alert">Foto pendaftaran tidak dapat dimuat.</p>
         </div>
 
         <template v-if="selectedRegistration.status === 'Menunggu Konfirmasi'">
@@ -167,7 +239,7 @@ function decide(status) {
 
     <p class="local-note">
       <i class="bi bi-info-circle" aria-hidden="true"></i>
-      Data pendaftar dan keputusan hanya contoh lokal. Persetujuan tidak membuat akun warga aktif tanpa server admin.
+      Data pendaftar, profil identitas, foto, dan keputusan dibaca dari API. Profil lengkap memerlukan pemetaan database identitas.
     </p>
   </div>
 </template>

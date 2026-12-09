@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { rtSession } from '../auth/session'
 
 const routes = [
   { path: '/', redirect: '/splash' },
@@ -16,17 +17,9 @@ const routes = [
       { path: 'perubahan-data', redirect: '/rt/warga/perubahan-data' },
       { path: 'surat', redirect: '/rt/surat/masuk' },
       { path: 'surat/masuk', name: 'rt-approvals', component: () => import('../views/RtApprovalsView.vue'), meta: { title: 'Surat untuk Ditinjau' } },
-      { path: 'surat/saya', name: 'resident-letter', component: () => import('../views/ResidentServiceView.vue'), meta: { title: 'Surat Saya' } },
-      { path: 'surat/saya/form', name: 'resident-letter-form', component: () => import('../views/ResidentServiceView.vue'), meta: { title: 'Ajukan Surat', showBack: true } },
-      { path: 'surat/saya/history', name: 'resident-letter-history', component: () => import('../views/ResidentServiceView.vue'), meta: { title: 'Riwayat Surat', showBack: true } },
-      { path: 'surat/saya/detail', name: 'resident-letter-detail', component: () => import('../views/ResidentServiceView.vue'), meta: { title: 'Detail Pengajuan', showBack: true } },
-      { path: 'surat/saya/preview', name: 'resident-letter-preview', component: () => import('../views/ResidentServiceView.vue'), meta: { title: 'Pratinjau Surat', showBack: true } },
-      { path: 'iuran', redirect: '/rt/iuran/saya' },
-      { path: 'iuran/saya', name: 'resident-fees', component: () => import('../views/ResidentFeesView.vue'), meta: { title: 'Iuran Saya' } },
-      { path: 'iuran/saya/detail', name: 'resident-fee-detail', component: () => import('../views/ResidentFeesView.vue'), meta: { title: 'Detail Iuran Saya', showBack: true } },
-      { path: 'iuran/kelola', name: 'rt-fee', component: () => import('../views/RtFeeView.vue'), meta: { title: 'Buat Tagihan Iuran', showBack: true } },
+      { path: 'iuran', redirect: '/rt/iuran/kelola' },
+      { path: 'iuran/kelola', name: 'rt-fee', component: () => import('../views/RtFeeView.vue'), meta: { title: 'Iuran RT' } },
       { path: 'saya', name: 'rt-profile', component: () => import('../views/ProfileView.vue'), meta: { title: 'Profil Saya' } },
-      { path: 'saya/keluarga', name: 'resident-family', component: () => import('../views/ResidentFamilyView.vue'), meta: { title: 'Keluarga Saya', showBack: true } },
       { path: 'notifikasi', name: 'rt-notifications', component: () => import('../views/ResidentNotificationsView.vue'), meta: { title: 'Notifikasi', showBack: true } },
       { path: 'tagihan', redirect: '/rt/iuran/kelola' },
       { path: 'persetujuan', redirect: '/rt/surat/masuk' },
@@ -40,6 +33,16 @@ const routes = [
 const router = createRouter({
   history: createWebHistory(),
   routes,
+})
+
+router.beforeEach((to) => {
+  if (to.path.startsWith('/rt') && !rtSession.value?.access_token) {
+    return { name: 'login' }
+  }
+
+  if (to.name === 'login' && rtSession.value?.access_token) {
+    return { name: 'rt-home' }
+  }
 })
 
 export default router

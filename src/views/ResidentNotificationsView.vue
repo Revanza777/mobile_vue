@@ -1,37 +1,67 @@
 <script setup>
-import { computed, ref } from 'vue'
-import { demoState } from '../data/demoData'
+import { computed, onMounted, ref } from 'vue'
+import { rtApi } from '../api/client'
+import { rtSession } from '../auth/session'
 
 const filter = ref('Semua')
-const notifications = [
-  { type: 'Surat', icon: 'bi-file-earmark-check', title: 'Pengajuan surat disetujui', detail: 'Surat Keterangan Domisili telah diperbarui.', date: '22 Okt 2025 · 10:25' },
-  { type: 'Pengingat', icon: 'bi-cash-coin', title: 'Pembayaran iuran terverifikasi', detail: 'Iuran kebersihan periode Oktober 2025.', date: '21 Okt 2025 · 08:15' },
-  { type: 'Pengingat', icon: 'bi-bell', title: 'Pengingat pembayaran', detail: 'Jatuh tempo iuran kebersihan pada 25 Okt 2025.', date: '20 Okt 2025 · 09:00' },
-  { type: 'Sistem', icon: 'bi-megaphone', title: 'Informasi RT', detail: 'Jadwal gotong royong lingkungan RT 04.', date: '18 Okt 2025 · 10:30' },
-  { type: 'Sistem', icon: 'bi-person-vcard', title: 'Pembaruan Data', detail: 'Pengajuan perubahan identitas sedang diproses.', date: '16 Okt 2025 · 14:20' },
-]
+const notifications = ref([])
+const feedback = ref('')
+const loadError = ref('')
+const isLoading = ref(true)
+const isMarkingRead = ref(false)
+const unreadCount = computed(() => notifications.value.filter((item) => !item.read).length)
 const visibleNotifications = computed(() => filter.value === 'Semua'
-  ? notifications
-  : notifications.filter((notification) => notification.type === filter.value))
+  ? notifications.value
+  : notifications.value.filter((notification) => notification.type === filter.value))
 
-function markRead() {
-  demoState.notificationsRead = true
+onMounted(async () => {
+  try {
+    notifications.value = (await rtApi.notifications(rtSession.value.access_token)).map((item) => ({
+      ...item,
+      type: item.type === 'letter' ? 'Surat' : item.type === 'registration' ? 'Pendaftaran' : item.type === 'reminder' ? 'Pengingat' : 'Sistem',
+      icon: item.type === 'letter' ? 'bi-file-earmark-check' : item.type === 'registration' ? 'bi-person-plus' : 'bi-bell',
+      date: item.created_at,
+      read: Boolean(item.read_at),
+    }))
+  } catch (error) {
+    loadError.value = error.message
+  } finally {
+    isLoading.value = false
+  }
+})
+
+async function markRead() {
+  isMarkingRead.value = true
+  feedback.value = ''
+  try {
+    await rtApi.markNotificationsRead(rtSession.value.access_token)
+    notifications.value.forEach((item) => { item.read = true })
+    feedback.value = 'Semua notifikasi ditandai sudah dibaca.'
+  } catch (error) {
+    feedback.value = error.message
+  } finally {
+    isMarkingRead.value = false
+  }
 }
 </script>
 
 <template>
   <div class="page-stack">
     <div class="filter-tabs">
-      <button v-for="item in ['Semua', 'Pengingat', 'Sistem']" :key="item" type="button" :class="{ selected: filter === item }" @click="filter = item">{{ item }}</button>
+      <button v-for="item in ['Semua', 'Surat', 'Pendaftaran', 'Pengingat', 'Sistem']" :key="item" type="button" :class="{ selected: filter === item }" @click="filter = item">{{ item }}</button>
     </div>
-    <button class="text-action text-action-button" type="button" @click="markRead">
-      {{ demoState.notificationsRead ? 'Semua telah ditandai dibaca di sesi ini' : 'Tandai dibaca' }}
+    <button v-if="unreadCount" class="text-action text-action-button" type="button" :disabled="isMarkingRead" @click="markRead">
+      {{ isMarkingRead ? 'Memperbarui...' : 'Tandai dibaca' }}
     </button>
-    <article v-for="notification in visibleNotifications" :key="notification.title" class="notification-row" :class="{ 'notification-read': demoState.notificationsRead }">
+    <p v-if="isLoading" class="empty-state" role="status">Memuat notifikasi RT...</p>
+    <p v-else-if="loadError" class="local-result" role="alert">{{ loadError }}</p>
+    <article v-for="notification in visibleNotifications" :key="notification.id" class="notification-row" :class="{ 'notification-read': notification.read }">
       <span class="round-icon red-icon"><i class="bi" :class="notification.icon"></i></span>
       <span class="person-copy"><strong>{{ notification.title }}</strong><small>{{ notification.detail }}</small><small>{{ notification.date }}</small></span>
-      <i class="bi bi-chevron-right"></i>
+      <span class="status-pill" :class="notification.read ? 'status-green' : 'status-amber'">{{ notification.read ? 'Dibaca' : 'Baru' }}</span>
     </article>
-    <p class="local-note"><i class="bi bi-info-circle"></i> Notifikasi ini adalah data contoh lokal.</p>
+    <p v-if="!isLoading && !loadError && visibleNotifications.length === 0" class="empty-state">Belum ada notifikasi pada kategori ini.</p>
+    <p v-if="feedback" class="local-result" role="status">{{ feedback }}</p>
+    <p class="local-note"><i class="bi bi-info-circle"></i> Notifikasi RT diterbitkan oleh API saat warga mengirim permohonan.</p>
   </div>
 </template>

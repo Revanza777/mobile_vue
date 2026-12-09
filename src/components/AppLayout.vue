@@ -8,12 +8,16 @@ const navigation = [
   { label: 'Beranda', icon: 'bi-house-door', to: '/rt/home', activePrefix: '/rt/home' },
   { label: 'Warga', icon: 'bi-people', to: '/rt/warga/pendaftaran', activePrefix: '/rt/warga' },
   { label: 'Surat', icon: 'bi-file-earmark-text', to: '/rt/surat/masuk', activePrefix: '/rt/surat' },
-  { label: 'Iuran', icon: 'bi-receipt', to: '/rt/iuran/saya', activePrefix: '/rt/iuran' },
+  { label: 'Iuran', icon: 'bi-receipt', to: '/rt/iuran/kelola', activePrefix: '/rt/iuran' },
   { label: 'Saya', icon: 'bi-person', to: '/rt/saya', activePrefix: '/rt/saya' },
 ]
 
 function isActive(item) {
   return route.path === item.activePrefix || route.path.startsWith(`${item.activePrefix}/`)
+}
+
+function isIuranPage() {
+  return route.path.startsWith('/rt/iuran')
 }
 
 function goBack() {
@@ -26,7 +30,7 @@ function goBack() {
 </script>
 
 <template>
-  <div class="app-wrapper">
+  <div class="app-wrapper" :class="{ 'iuran-wrapper': isIuranPage() }">
     <header class="app-header">
       <button
         v-if="route.meta.showBack"
@@ -50,22 +54,24 @@ function goBack() {
       <span class="header-spacer"></span>
     </header>
 
-    <main class="app-content">
+    <main class="app-content" :class="{ 'iuran-content': isIuranPage() }">
       <RouterView />
     </main>
 
-    <nav class="bottom-navigation" aria-label="Navigasi RT">
-      <RouterLink
-        v-for="item in navigation"
-        :key="item.label"
-        :to="item.to"
-        class="bottom-navigation-item"
-        :class="{ active: isActive(item) }"
-        :aria-current="isActive(item) ? 'page' : undefined"
-      >
-        <i class="bi" :class="item.icon" aria-hidden="true"></i>
-        <span>{{ item.label }}</span>
-      </RouterLink>
-    </nav>
+    <footer>
+      <nav class="bottom-navigation" aria-label="Navigasi RT">
+        <RouterLink
+          v-for="item in navigation"
+          :key="item.label"
+          :to="item.to"
+          class="bottom-navigation-item"
+          :class="{ active: isActive(item) }"
+          :aria-current="isActive(item) ? 'page' : undefined"
+        >
+          <i class="bi" :class="item.icon" aria-hidden="true"></i>
+          <span>{{ item.label }}</span>
+        </RouterLink>
+      </nav>
+    </footer>
   </div>
 </template>

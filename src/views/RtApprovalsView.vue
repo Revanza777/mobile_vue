@@ -1,28 +1,78 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { demoState } from '../data/demoData'
+import { rtApi } from '../api/client'
+import { rtSession } from '../auth/session'
 
 const filter = ref('Semua')
-const selectedId = ref(demoState.rtApplications[0]?.id)
+const selectedId = ref('')
 const reason = ref('')
 const message = ref('')
-const visibleApplications = computed(() => {
-  if (filter.value === 'Semua') return demoState.rtApplications
-  return demoState.rtApplications.filter((application) => application.status === filter.value)
-})
-const selectedApplication = computed(() => demoState.rtApplications.find((application) => application.id === selectedId.value))
+const applications = ref([])
+const loadError = ref('')
+const isLoading = ref(true)
+const isSaving = ref(false)
 
-function setStatus(status) {
+function displayStatus(status) {
+  return {
+    pending: 'Menunggu Verifikasi',
+    approved: 'Disetujui',
+    rejected: 'Ditolak',
+    needs_revision: 'Perlu Perbaikan',
+  }[status] || status
+}
+
+function normalizeLetter(item) {
+  const date = new Date(item.submitted_at.replace(' ', 'T') + 'Z')
+  return {
+    ...item,
+    name: item.service_code === 'domicile' ? 'Surat Keterangan Domisili' : item.service_code,
+    person: item.profile?.full_name || 'Data identitas belum tersedia',
+    date: Number.isNaN(date.getTime()) ? item.submitted_at : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(date),
+    status: displayStatus(item.status),
+  }
+}
+
+const visibleApplications = computed(() => {
+  if (filter.value === 'Semua') return applications.value
+  return applications.value.filter((application) => application.status === filter.value)
+})
+const selectedApplication = computed(() => applications.value.find((application) => application.id === selectedId.value))
+
+onMounted(async () => {
+  try {
+    applications.value = (await rtApi.letters(rtSession.value.access_token)).map(normalizeLetter)
+    selectedId.value = visibleApplications.value[0]?.id || ''
+  } catch (error) {
+    loadError.value = error.message
+  } finally {
+    isLoading.value = false
+  }
+})
+
+async function setStatus(status) {
   if (!selectedApplication.value) return
-  if (status === 'Ditolak' && !reason.value.trim()) {
+  if (status !== 'Disetujui' && !reason.value.trim()) {
     message.value = 'Isi alasan penolakan terlebih dahulu.'
     return
   }
-  selectedApplication.value.status = status
-  const related = demoState.applications.find((application) => application.id === selectedApplication.value.id)
-  if (related) related.status = status
-  message.value = `Status contoh diubah menjadi “${status}” di sesi ini saja.`
+  isSaving.value = true
+  message.value = ''
+  try {
+    const result = await rtApi.decideLetter(
+      rtSession.value.access_token,
+      selectedApplication.value.id,
+      status === 'Disetujui' ? 'approved' : 'rejected',
+      status === 'Disetujui' ? '' : reason.value.trim(),
+    )
+    Object.assign(selectedApplication.value, normalizeLetter(result))
+    message.value = `Status pengajuan diperbarui menjadi “${status}”.`
+    reason.value = ''
+  } catch (error) {
+    message.value = error.message
+  } finally {
+    isSaving.value = false
+  }
 }
 </script>
 
@@ -37,6 +87,8 @@ function setStatus(status) {
       <button v-for="item in ['Semua', 'Menunggu Verifikasi', 'Disetujui', 'Ditolak']" :key="item" type="button" :class="{ selected: filter === item }" @click="filter = item">{{ item === 'Menunggu Verifikasi' ? 'Menunggu' : item }}</button>
     </div>
 
+    <p v-if="isLoading" class="empty-state" role="status">Memuat pengajuan surat dari API...</p>
+    <p v-else-if="loadError" class="local-result" role="alert">{{ loadError }}</p>
     <button v-for="application in visibleApplications" :key="application.id" type="button" class="history-row history-button" :class="{ 'row-selected': selectedId === application.id }" @click="selectedId = application.id; message = ''">
       <span class="round-icon red-icon"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></span>
       <span class="person-copy"><strong>{{ application.name }}</strong><small>{{ application.person }} · {{ application.date }}</small></span>
@@ -50,17 +102,17 @@ function setStatus(status) {
         <span class="person-copy"><strong>{{ selectedApplication.person }}</strong><small>NIK {{ selectedApplication.nik }} · RT 04 / RW 02</small></span>
       </div>
       <div class="detail-pair"><span>Jenis Surat</span><strong>{{ selectedApplication.name }}</strong></div>
+      <div class="detail-pair"><span>Perihal</span><strong>{{ selectedApplication.purpose }}</strong></div>
       <div class="detail-pair"><span>Diajukan pada</span><strong>{{ selectedApplication.date }}</strong></div>
-      <div class="document-row"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i><span><strong>surat_pengajuan.pdf</strong><small>2.4 MB · contoh</small></span><span class="status-pill status-amber">Contoh</span></div>
       <label class="form-label mt-3" for="rejection-reason">Alasan Penolakan (wajib bila menolak)</label>
       <textarea id="rejection-reason" v-model="reason" class="form-control" rows="2" maxlength="200" placeholder="Tulis alasan"></textarea>
       <div class="action-pair mt-3">
-        <button class="btn btn-approve" type="button" @click="setStatus('Disetujui')"><i class="bi bi-check-lg" aria-hidden="true"></i> Setujui (demo)</button>
-        <button class="btn btn-reject" type="button" @click="setStatus('Ditolak')"><i class="bi bi-x-lg" aria-hidden="true"></i> Tolak (demo)</button>
+        <button class="btn btn-approve" type="button" :disabled="isSaving" @click="setStatus('Disetujui')"><i class="bi bi-check-lg" aria-hidden="true"></i> Setujui</button>
+        <button class="btn btn-reject" type="button" :disabled="isSaving" @click="setStatus('Ditolak')"><i class="bi bi-x-lg" aria-hidden="true"></i> Tolak</button>
       </div>
       <p v-if="message" class="local-result mt-3 mb-0" role="status">{{ message }}</p>
     </section>
     <p v-else class="empty-state">Tidak ada pengajuan pada status ini.</p>
-    <p class="local-note"><i class="bi bi-info-circle" aria-hidden="true"></i> Persetujuan atau penolakan hanya mengubah contoh data di sesi prototipe ini.</p>
+    <p class="local-note"><i class="bi bi-info-circle" aria-hidden="true"></i> Status surat dibagikan dengan aplikasi Warga. API belum menyimpan file dokumen pengajuan atau surat final.</p>
   </div>
 </template>
